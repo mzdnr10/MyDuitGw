@@ -52,7 +52,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.example.myduitgw.data.remote.home.Transaction
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -70,6 +69,8 @@ import com.example.myduitgw.data.remote.home.DailyExpense
 import com.example.myduitgw.core.theme.Grey200
 import com.example.myduitgw.core.theme.Grey50
 import com.example.myduitgw.core.theme.Theme
+import com.example.myduitgw.data.remote.home.RecentTransaction
+import com.example.myduitgw.data.remote.home.Transaction
 import com.example.myduitgw.ui.transaction.TransactionType
 import java.text.NumberFormat
 import java.util.Locale
@@ -82,28 +83,73 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
-
     LaunchedEffect(Unit) {
         viewModel.getUserName()
         viewModel.getHomeData()
     }
 
-    val homeData = uiState.home?.optJSONObject("data")
+    // Home DTO
+    val homeData = uiState.home?.data
+    val balanceData = homeData?.balance.orEmpty()
     val userName = uiState.userName
-    val balanceData = homeData?.optJSONArray("balance")
+
     val pagerState = rememberPagerState(
-        pageCount = { balanceData?.length() ?: 0 }
+        pageCount = { balanceData.size }
     )
 
+    // Weekly Expense DTO
+    val weeklyData = uiState.weeklyExpense?.data
+    val totalExpense = weeklyData?.total_expense ?: 0L
 
-    val weeklyExpense = uiState.weeklyExpense?.optJSONObject("data")
-    val totalExpense = weeklyExpense?.optLong("total_expense") ?: 0L
-    val dailyExpensesJson = weeklyExpense?.optJSONArray("daily_expenses")
+    val dailyExpenses = weeklyData?.daily_expenses?.map { item ->
+        DailyExpense(
+            date = item.date,
+            day_name = item.day_name,
+            expense = item.expense
+        )
+    } ?: run {
+        val today = LocalDate.now()
+        val dayNames = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
 
+        (6 downTo 0).map { i ->
+            val date = today.minusDays(i.toLong())
+
+            DailyExpense(
+                date = date.toString(),
+                day_name = dayNames[date.dayOfWeek.value - 1],
+                expense = 0L
+            )
+        }
+    }
+
+    // Recent Transactions DTO -> UI Model
+    val recentTransactions = homeData?.recent_transactions.orEmpty().map { item ->
+        Transaction(
+            id = item.id.toString(),
+            title = item.category.name,
+            amount = item.amount.toLongOrNull() ?: 0L,
+            type = if (item.type == "income") {
+                TransactionType.INCOME
+            } else {
+                TransactionType.EXPENSE
+            },
+            category = item.category.name,
+            date = LocalDate.parse(item.transaction_date),
+            description = item.description.orEmpty()
+        )
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+
+    var searchQuery by remember {
+        mutableStateOf("")
+    }
+
+    val filteredTransactions = recentTransactions.filter {
+        it.title.contains(searchQuery, ignoreCase = true)
+    }
 
     Box(
         modifier = Modifier
@@ -111,6 +157,7 @@ fun HomeScreen(
             .background(Grey50)
     ) {
 
+        // HEADER
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -120,10 +167,7 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(
-                        horizontal = 16.dp,
-                        vertical = 10.dp
-                    ),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -131,7 +175,6 @@ fun HomeScreen(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-
                     ProfileAvatar()
 
                     Spacer(modifier = Modifier.width(10.dp))
@@ -173,7 +216,9 @@ fun HomeScreen(
                         )
                     }
 
-                    var expanded by remember { mutableStateOf(false) }
+                    var expanded by remember {
+                        mutableStateOf(false)
+                    }
 
                     Box {
                         IconButton(
@@ -197,7 +242,10 @@ fun HomeScreen(
                                     onNavigate(Routes.PROFILE)
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.Person, contentDescription = null)
+                                    Icon(
+                                        Icons.Rounded.Person,
+                                        contentDescription = null
+                                    )
                                 }
                             )
 
@@ -208,7 +256,10 @@ fun HomeScreen(
                                     onLogout()
                                 },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.Logout, contentDescription = null)
+                                    Icon(
+                                        Icons.Rounded.Logout,
+                                        contentDescription = null
+                                    )
                                 }
                             )
                         }
@@ -217,6 +268,7 @@ fun HomeScreen(
             }
         }
 
+        // MAIN CONTENT
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -224,11 +276,10 @@ fun HomeScreen(
                 .verticalScroll(scrollState)
                 .padding(horizontal = Spacing.Normal)
         ) {
-
             Spacer(modifier = Modifier.height(Spacing.Normal))
 
+            // BALANCE PAGER
             if (uiState.isLoading && homeData == null) {
-
                 HorizontalPager(
                     state = rememberPagerState(pageCount = { 2 }),
                     pageSize = PageSize.Fixed(300.dp),
@@ -238,52 +289,49 @@ fun HomeScreen(
                     BalanceCard(
                         accountName = "SEMUA",
                         accountType = "ACCOUNT",
-                        balance = 0,
+                        balance = 0L,
                         userName = userName,
                         accountColor = Color(0xFF216AC5),
                         icon = Icons.Rounded.AccountBalance
                     )
                 }
-
-
-            } else if (balanceData != null && balanceData.length() > 0) {
-
+            } else if (balanceData.isNotEmpty()) {
                 HorizontalPager(
                     state = pagerState,
                     pageSize = PageSize.Fixed(300.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     pageSpacing = 12.dp
                 ) { page ->
-
-                    val account = balanceData.getJSONObject(page)
+                    val account = balanceData[page]
 
                     BalanceCard(
-                        accountName = account.optString("account_name"),
+                        accountName = account.account_name,
                         accountType = "ACCOUNT",
-                        balance = account.optLong("balance"),
+                        balance = account.balance,
                         userName = userName,
-                        accountColor = getAccountColor(
-                            account.optInt("account_id")
-                        ),
+                        accountColor = getAccountColor(account.account_id),
                         icon = if (
-                            account.optString("account_name").contains("DANA", true) ||
-                            account.optString("account_name").contains("PAY", true)
-                        ) Icons.Rounded.Wallet else Icons.Rounded.AccountBalance
+                            account.account_name.contains("DANA", true) ||
+                            account.account_name.contains("PAY", true)
+                        ) {
+                            Icons.Rounded.Wallet
+                        } else {
+                            Icons.Rounded.AccountBalance
+                        }
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(Spacing.Normal))
 
+            // ACCOUNT SELECTOR
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (balanceData != null) {
-                    for (i in 0 until balanceData.length()) {
-
-                        val account = balanceData.getJSONObject(i)
-                        val accountName = account.optString("account_name")
+                if (balanceData.isNotEmpty()) {
+                    balanceData.forEachIndexed { index, account ->
+                        val accountName = account.account_name
 
                         AccountSelectorItem(
                             accountName = accountName,
@@ -291,94 +339,33 @@ fun HomeScreen(
                             icon = if (
                                 accountName.contains("DANA", true) ||
                                 accountName.contains("PAY", true)
-                            ) Icons.Rounded.Wallet else Icons.Rounded.AccountBalance,
-                            selected = pagerState.currentPage == i,
+                            ) {
+                                Icons.Rounded.Wallet
+                            } else {
+                                Icons.Rounded.AccountBalance
+                            },
+                            selected = pagerState.currentPage == index,
                             onClick = {
                                 scope.launch {
-                                    pagerState.animateScrollToPage(i)
+                                    pagerState.animateScrollToPage(index)
                                 }
                             }
                         )
                     }
-                } else{
+                } else {
                     AccountSelectorItem(
                         accountName = "SEMUA",
                         accountColor = Theme,
                         icon = Icons.Rounded.AccountBalance,
                         selected = true,
-                        onClick = {
-
-                        }
-                    )
-                    AccountSelectorItem(
-                        accountName = "BRI",
-                        accountColor = Theme,
-                        icon = Icons.Rounded.AccountBalance,
-                        selected = false,
-                        onClick = {
-
-                        }
-                    )
-
-                    AccountSelectorItem(
-                        accountName = "MANDIRI",
-                        accountColor = Theme,
-                        icon = Icons.Rounded.AccountBalance,
-                        selected = false,
-                        onClick = {
-
-                        }
-                    )
-
-                    AccountSelectorItem(
-                        accountName = "BCA",
-                        accountColor = Theme,
-                        icon = Icons.Rounded.AccountBalance,
-                        selected = false,
-                        onClick = {
-
-                        }
+                        onClick = {}
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(Spacing.Normal))
 
-            val dailyExpenses = buildList {
-
-                if (dailyExpensesJson != null && dailyExpensesJson.length() > 0) {
-
-                    for (i in 0 until dailyExpensesJson.length()) {
-                        val item = dailyExpensesJson.getJSONObject(i)
-
-                        add(
-                            DailyExpense(
-                                date = item.getString("date"),
-                                day = item.getString("day_name"),
-                                expense = item.getLong("expense")
-                            )
-                        )
-                    }
-
-                } else {
-
-                    val today = LocalDate.now()
-                    val dayNames = listOf("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
-
-                    for (i in 6 downTo 0) {
-                        val date = today.minusDays(i.toLong())
-
-                        add(
-                            DailyExpense(
-                                date = date.toString(),
-                                day = dayNames[date.dayOfWeek.value - 1],
-                                expense = 0L
-                            )
-                        )
-                    }
-                }
-            }
-
+            // WEEKLY EXPENSE
             WeeklyExpenseCard(
                 totalExpense = totalExpense,
                 dailyExpenses = dailyExpenses
@@ -386,44 +373,7 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(Spacing.Normal))
 
-            var searchQuery by remember {
-                mutableStateOf("")
-            }
-
-            val recent_activity =
-                homeData?.optJSONArray("recent_transactions")
-
-            val recentTransactions = buildList {
-                if (recent_activity != null) {
-                    for (i in 0 until recent_activity.length()) {
-                        val item = recent_activity.getJSONObject(i)
-
-                        add(
-                            Transaction(
-                                id = item.optString("id"),
-                                title = item.optJSONObject("category")?.optString("name") ?: "Unknown",
-                                amount = item.optString("amount")
-                                    .toDoubleOrNull()?.toLong() ?: 0L,
-                                type = if (item.optString("type") == "income") {
-                                    TransactionType.INCOME
-                                } else {
-                                    TransactionType.EXPENSE
-                                },
-                                category = item.optJSONObject("category")?.optString("name"),
-                                date = LocalDate.parse(
-                                    item.optString("transaction_date")
-                                ),
-                                description = item.optString("description")
-                            )
-                        )
-                    }
-                }
-            }
-
-            val filteredTransactions = recentTransactions.filter {
-                it.title.contains(searchQuery, ignoreCase = true)
-            }
-
+            // RECENT TRANSACTION
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -433,8 +383,6 @@ fun HomeScreen(
                 Column(
                     modifier = Modifier.padding(16.dp)
                 ) {
-
-                    // HEADER
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -460,7 +408,6 @@ fun HomeScreen(
                         }
                     }
 
-                    // SEARCH
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = {
@@ -492,16 +439,12 @@ fun HomeScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // TRANSACTION LIST
                     if (filteredTransactions.isNotEmpty()) {
-
                         filteredTransactions.take(5).forEach { transaction ->
                             TransactionItem(
                                 transaction = transaction
                             )
-
                         }
-
                     } else {
                         Text(
                             text = "Tidak ada transaksi",
@@ -513,7 +456,6 @@ fun HomeScreen(
                 }
             }
 
-
             Spacer(modifier = Modifier.height(Spacing.Large))
         }
 
@@ -523,6 +465,7 @@ fun HomeScreen(
         )
     }
 }
+
 
 
 
@@ -746,7 +689,7 @@ fun WeeklyExpenseCard(
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Text(
-                            text = item.day,
+                            text = item.day_name,
                             fontSize = 11.sp,
                             color = Color.Gray
                         )
