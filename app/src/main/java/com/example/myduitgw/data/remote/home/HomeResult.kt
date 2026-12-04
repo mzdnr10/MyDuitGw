@@ -26,10 +26,14 @@ import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.example.myduitgw.data.remote.auth.AuthData
 import com.example.myduitgw.ui.transaction.TransactionType
 import java.time.LocalDate
 
-class HomeResult {
+data class HomeResponse {
+    val responseCode: String,
+    val responseMessage: String,
+    val data: AuthData?
 }
 
 data class DailyExpense(
